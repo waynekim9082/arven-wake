@@ -1,12 +1,14 @@
 name: tick
-# 이어 도는 타이머: 환경 wait 의 대기 시간이 지나면 시작 → 다음 차례를 먼저 걸어 둠 → 할 일.
+# 이어 도는 타이머: 환경 wait 의 대기 시간이 지나면 시작 → 다음 차례를 먼저 걸어 둠 → 앱을 깨움.
 # 같은 concurrency 묶음에는 도는 것 하나 · 기다리는 것 하나만 남으므로, 여러 번 눌러도 한 줄로 합쳐진다.
+# 비밀 값 없음: 실행마다 GitHub 가 서명해 주는 토큰을 앱이 확인한다. 이 기록은 공개이므로 응답 본문은 찍지 않는다.
 on:
   workflow_dispatch: {}
   schedule:
     - cron: "23 * * * *"     # 줄이 끊겼을 때 다시 잇는 예비
 permissions:
   actions: write             # 다음 차례를 거는 데 필요
+  id-token: write            # 앱이 확인할 서명된 토큰
 concurrency:
   group: tick
   cancel-in-progress: false
@@ -14,7 +16,7 @@ jobs:
   tick:
     runs-on: ubuntu-latest
     environment: wait
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - name: 다음 차례 걸기
         env:
@@ -25,6 +27,21 @@ jobs:
             sleep 10
           done
           exit 1
-      - name: 시각 남기기
+      - name: 앱 깨우기
         if: always()
-        run: TZ=Asia/Seoul date "+%F %T KST" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          APP_URL: https://g2b-bid-finder-433815273975.asia-northeast3.run.app/apps/g2b-bid-finder/tasks/alert
+          AUDIENCE: arven-g2b-alert
+        run: |
+          set -u
+          tok=$(curl -sS --fail -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::$tok"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 840 -X POST -H "Content-Length: 0" \
+                 -H "Authorization: Bearer $tok" "$APP_URL" || true)
+          echo "$(TZ=Asia/Seoul date '+%F %T KST') 응답 $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$code" in
+            200) ;;
+            500) echo "::warning::앱이 500 — 앱이 스스로 알리고 다음 차례에 다시 함" ;;
+            *)   echo "::error::앱을 깨우지 못함 ($code)"; exit 1 ;;
+          esac
