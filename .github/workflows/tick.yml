@@ -1,0 +1,30 @@
+name: tick
+# 이어 도는 타이머: 환경 wait 의 대기 시간이 지나면 시작 → 다음 차례를 먼저 걸어 둠 → 할 일.
+# 같은 concurrency 묶음에는 도는 것 하나 · 기다리는 것 하나만 남으므로, 여러 번 눌러도 한 줄로 합쳐진다.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "23 * * * *"     # 줄이 끊겼을 때 다시 잇는 예비
+permissions:
+  actions: write             # 다음 차례를 거는 데 필요
+concurrency:
+  group: tick
+  cancel-in-progress: false
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    environment: wait
+    timeout-minutes: 5
+    steps:
+      - name: 다음 차례 걸기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3 4 5; do
+            gh workflow run tick.yml --repo "$GITHUB_REPOSITORY" --ref main && exit 0
+            sleep 10
+          done
+          exit 1
+      - name: 시각 남기기
+        if: always()
+        run: TZ=Asia/Seoul date "+%F %T KST" | tee -a "$GITHUB_STEP_SUMMARY"
